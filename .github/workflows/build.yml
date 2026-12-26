@@ -1,4 +1,4 @@
-name: Build APK
+name: Build 3D Galaxy War APK
 on: [push, workflow_dispatch]
 jobs:
   build:
@@ -15,13 +15,201 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: |
+      - name: Build 3D WebGL Game in Flet
+        run: |
           pip install flet
-          flet create my_app
-          cd my_app
-          yes | flet build apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: my-flet-apk
-          path: my_app/build/apk/*.apk
+          flet create galaxy_3d
+          mkdir -p galaxy_3d/src/assets
+          cat << 'EOF' > galaxy_3d/src/assets/index.html
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="UTF-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+            <title>Galaxy War 3D</title>
+            <style>
+              * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+              body { background: #000; overflow: hidden; font-family: 'Segoe UI', sans-serif; touch-action: none; }
+              #hud {
+                position: absolute; top: 15px; left: 15px; right: 15px;
+                display: flex; justify-content: space-between;
+                color: #00f3ff; font-size: 18px; font-weight: bold;
+                text-shadow: 0 0 10px #00f3ff; pointer-events: none; z-index: 10;
+              }
+              #hp-bar-wrap {
+                position: absolute; top: 48px; left: 15px; width: 140px; height: 10px;
+                border: 1px solid #00f3ff; border-radius: 5px; overflow: hidden; z-index: 10;
+              }
+              #hp-bar { width: 100%; height: 100%; background: linear-gradient(90deg, #ff2a5f, #00ff88); transition: width 0.2s; }
+              #overlay {
+                position: absolute; inset: 0; background: rgba(2, 5, 18, 0.85);
+                display: flex; flex-direction: column; align-items: center; justify-content: center;
+                color: white; z-index: 20; text-align: center; padding: 20px;
+              }
+              h1 { font-size: 36px; color: #00f3ff; text-shadow: 0 0 20px #00f3ff; letter-spacing: 2px; margin-bottom: 10px; }
+              p { color: #a0c4ff; margin-bottom: 25px; font-size: 15px; }
+              button {
+                padding: 15px 40px; font-size: 20px; font-weight: bold;
+                background: linear-gradient(45deg, #00f3ff, #0066ff);
+                border: none; border-radius: 30px; color: #000;
+                box-shadow: 0 0 20px #00f3ff; cursor: pointer;
+              }
+            </style>
+          </head>
+          <body>
+            <div id="hud">
+              <div id="score">SCORE: 0</div>
+              <div id="level">WAVE: 1</div>
+            </div>
+            <div id="hp-bar-wrap"><div id="hp-bar"></div></div>
+            <div id="overlay">
+              <h1 id="title">GALAXY WAR 3D</h1>
+              <p id="subtitle">Slide finger anywhere to fly 3D Fighter & destroy asteroids!</p>
+              <button id="startBtn">LAUNCH MISSION</button>
+            </div>
+
+            <script src="https://cloudflare.com"></script>
+            <script>
+              // Sound Synthesizer (No external files needed)
+              const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+              function playSound(type) {
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                const now = audioCtx.currentTime;
+                if (type === 'laser') {
+                  osc.type = 'sawtooth';
+                  osc.frequency.setValueAtTime(880, now);
+                  osc.frequency.exponentialRampToValueAtTime(110, now + 0.12);
+                  gain.gain.setValueAtTime(0.08, now);
+                  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+                  osc.start(now); osc.stop(now + 0.12);
+                } else if (type === 'boom') {
+                  osc.type = 'square';
+                  osc.frequency.setValueAtTime(150, now);
+                  osc.frequency.exponentialRampToValueAtTime(30, now + 0.35);
+                  gain.gain.setValueAtTime(0.2, now);
+                  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+                  osc.start(now); osc.stop(now + 0.35);
+                }
+              }
+
+              // 3D Scene Setup
+              const scene = new THREE.Scene();
+              scene.fog = new THREE.FogExp2(0x02040a, 0.015);
+              const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 200);
+              camera.position.set(0, 6, 14);
+              camera.lookAt(0, 0, -10);
+
+              const renderer = new THREE.WebGLRenderer({ antialias: true });
+              renderer.setSize(window.innerWidth, window.innerHeight);
+              renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+              document.body.appendChild(renderer.domElement);
+
+              // Realistic 3D Lights
+              const ambientLight = new THREE.AmbientLight(0x404060, 1.5);
+              scene.add(ambientLight);
+              const dirLight = new THREE.DirectionalLight(0xffffff, 2);
+              dirLight.position.set(10, 20, 10);
+              scene.add(dirLight);
+              const engineLight = new THREE.PointLight(0x00f3ff, 3, 10);
+              scene.add(engineLight);
+
+              // 3D Starfield
+              const starGeo = new THREE.BufferGeometry();
+              const starCount = 1200;
+              const starPos = new Float32Array(starCount * 3);
+              for (let i = 0; i < starCount * 3; i += 3) {
+                starPos[i] = (Math.random() - 0.5) * 120;
+                starPos[i + 1] = (Math.random() - 0.5) * 80;
+                starPos[i + 2] = -Math.random() * 150;
+              }
+              starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+              const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.35 });
+              const starField = new THREE.Points(starGeo, starMat);
+              scene.add(starField);
+
+              // 3D Fighter Spaceship Model
+              const ship = new THREE.Group();
+              const bodyMat = new THREE.MeshStandardMaterial({ color: 0xd0d8e8, metalness: 0.8, roughness: 0.2 });
+              const wingMat = new THREE.MeshStandardMaterial({ color: 0x0077ff, metalness: 0.6, roughness: 0.3 });
+              const glowMat = new THREE.MeshBasicMaterial({ color: 0x00f3ff });
+
+              const fuselage = new THREE.Mesh(new THREE.ConeGeometry(0.7, 3.2, 8), bodyMat);
+              fuselage.rotation.x = -Math.PI / 2;
+              ship.add(fuselage);
+
+              const cockpit = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 16), glowMat);
+              cockpit.scale.set(0.8, 0.6, 1.8);
+              cockpit.position.set(0, 0.3, -0.2);
+              ship.add(cockpit);
+
+              const wings = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.12, 1.1), wingMat);
+              wings.position.set(0, 0, 0.5);
+              ship.add(wings);
+
+              const thruster = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1.2, 8), glowMat);
+              thruster.rotation.x = Math.PI / 2;
+              thruster.position.set(0, 0, 2.0);
+              ship.add(thruster);
+
+              scene.add(ship);
+
+              // Game Variables
+              let running = false, score = 0, hp = 100, wave = 1;
+              let targetX = 0, targetY = 0, tick = 0;
+              const lasers = [], enemies = [], particles = [];
+
+              function spawnExplosion(pos, color) {
+                playSound('boom');
+                for (let i = 0; i < 16; i++) {
+                  const p = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.25, 0.25, 0.25),
+                    new THREE.MeshBasicMaterial({ color })
+                  );
+                  p.position.copy(pos);
+                  p.userData.vel = new THREE.Vector3(
+                    (Math.random() - 0.5) * 0.6,
+                    (Math.random() - 0.5) * 0.6,
+                    (Math.random() - 0.5) * 0.6
+                  );
+                  p.userData.life = 25;
+                  scene.add(p);
+                  particles.push(p);
+                }
+              }
+
+              function fireLaser() {
+                playSound('laser');
+                [-1.1, 1.1].forEach(offset => {
+                  const l = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.07, 0.07, 1.8, 6),
+                    new THREE.MeshBasicMaterial({ color: 0x00ffaa })
+                  );
+                  l.rotation.x = Math.PI / 2;
+                  l.position.set(ship.position.x + offset, ship.position.y, ship.position.z - 1.5);
+                  scene.add(l);
+                  lasers.push(l);
+                });
+              }
+
+              function spawnEnemy() {
+                const isBoss = score > 0 && score % 150 === 0;
+                const geo = isBoss ? new THREE.OctahedronGeometry(2.2, 1) : new THREE.DodecahedronGeometry(1.1, 0);
+                const mat = new THREE.MeshStandardMaterial({
+                  color: isBoss ? 0xff0055 : 0x8b5a2b,
+                  roughness: 0.7,
+                  metalness: 0.3
+                });
+                const en = new THREE.Mesh(geo, mat);
+                en.position.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 6, -90);
+                en.userData = {
+                  hp: isBoss ? 6 : 1,
+                  speed: (0.45 + wave * 0.08),
+                  rot: new THREE.Vector3(Math.random() * 0.05, Math.random() * 0.05, 0),
+                  boss: isBoss
+                };
+                scene.add(en);
           
